@@ -1,0 +1,4 @@
+[project]
+name = "giduk"
+version = "0.1.0"
+description = "giduk - label schema for Dockerfiles, in Python"
