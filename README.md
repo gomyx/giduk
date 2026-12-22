@@ -1,94 +1,61 @@
-# giduk
+# basod
 
-giduk: point it at your Dockerfiles, get a list of label schema findings, nothing more.
+basod is a checker of name resolution consistency, asking multiple servers the identical question and highlighting differences.
 
-giduk - label schema for Dockerfiles, in Python
+## Propagation questions
 
-## More docs
+Following an update, colleagues report conflicting results. Usually a cache is to blame, sometimes a lagging secondary, rarely deliberately different internal views. Distinguishing them means querying authorities and recursors separately.
 
-- [Usage](./USAGE.md)
-- [Design](./DESIGN.md)
-- [Releases](https://github.com/gomyx/giduk/releases)
-- [Wiki](https://github.com/gomyx/giduk/wiki)
-
-## Getting it
+## Usage
 
 ```sh
-pip install git+https://github.com/gomyx/giduk
+basod shop.example.net
+basod --resolver 172.16.0.53 --type AAAA,NS example.net
+basod --expect 198.51.100.20 --watch 45 cdn.example.net
 ```
 
-Single file, standard library only. Works on Python 3.10 or newer.
+The first call asks the zone's authoritative servers and a set of public resolvers.
 
-## Running it
+## Reading the table
 
-```sh
-python -m giduk sample.docker
-```
+Each row is one server with its answer, the remaining TTL and the response time. Rows that match the authoritative answer are plain, stale ones are marked with the time until their cache expires. That number is the honest answer to the question of how long to wait.
 
-From code:
+## Authoritative disagreement
 
-```python
-from main import run
+If the authoritative servers differ among themselves, waiting will not help. basod compares their SOA serial numbers and names the server that is behind. This is the finding most worth acting on.
 
-code = run(["--write", "sample.docker"])
-raise SystemExit(code)
-```
+## Negative caching
 
-Exit codes: 0 clean, 1 findings, 2 unreadable input.
+A query made before a record existed leaves a cached "no such name" answer whose lifetime comes from the SOA minimum, not from the record you just created. This explains a new hostname that stays invisible for an hour on your own machine. basod shows the negative TTL when it applies.
 
-## Flags
+## Aliases
 
-| Option | Effect |
-|---|---|
-| `--limit N` | inspect at most N instructions |
-| `-` | read from stdin |
-| `--write` | save a repaired copy as <input>.fixed |
+CNAME chains are followed and printed step by step, with a warning for a CNAME at the zone apex, a chain longer than four or a target that does not resolve. A dangling alias pointing at a released cloud resource can be claimed by someone else, so it is reported as serious.
 
-## Motivation
+## Watching
 
-Background. The latest tag is mutable and breaks reproducible builds. On top of that, a .dockerignore file controls what reaches the build context.
+`--watch` repeats the queries at an interval until every server returns the expected value, then exits. It respects a minimum interval of ten seconds.
 
-## What it catches
+## Encrypted resolvers
 
-- Build arguments declared before FROM are only visible to FROM lines.
-- ADD auto-extracts local tar archives while COPY does not.
-- Each RUN line creates a layer, so cleanup in a later line does not shrink the image.
-- Shell-form CMD runs under /bin/sh -c and does not receive signals directly.
+DNS over TLS and over HTTPS endpoints can be given as resolvers, which helps when a local network rewrites plain queries. If answers differ only between plain and encrypted paths, the report says interception is likely.
 
-## Questions
+## Exit status
 
-**Does it work in pipelines?**
-That is the main use. Check the exit code, or parse the ndjson.
+0 when all answers agree, 1 when they differ and 2 when no server responded. A timeout from a single resolver is noted without counting as disagreement.
 
-**How big can inputs be?**
-Inputs are processed instruction by instruction, so size is bounded by disk, not memory.
+## Search suffixes
 
+A short name typed on a workstation may be completed with a local suffix before it is sent. basod always treats the argument as fully qualified and says so, which explains cases where its answer differs from what a ping reports. The hosts file is also ignored, since only DNS is being examined, and a matching entry there is mentioned as a hint.
 
-## Helping out
+## Installing
 
-Patches with a fixture are easy to merge.
+It speaks the DNS protocol itself and needs no system resolver library, so results are not coloured by local caching daemons.
 
-## Notes on Dockerfiles
+## Saving a snapshot
 
-The latest tag is mutable and breaks reproducible builds. A .dockerignore file controls what reaches the build context. Build arguments declared before FROM are only visible to FROM lines. ADD auto-extracts local tar archives while COPY does not. Each RUN line creates a layer, so cleanup in a later line does not shrink the image. Shell-form CMD runs under /bin/sh -c and does not receive signals directly.
+`--save before.json` stores the current answers, and `--against` compares a later run with them, which is handy when migrating a zone to a new provider. Record order within a set is ignored in that comparison.
 
-## Sample output
+## Query limits
 
-```
-giduk [pass] instruction #1: the latest tag is mutable and breaks reproducible builds
-giduk [repair] instruction #2: a .dockerignore file controls what reaches the build context
-giduk [repair] instruction #3: build arguments declared before FROM are only visible to FRO
-giduk [repair] instruction #4: ADD auto-extracts local tar archives while COPY does not
-```
-
-## Tests
-
-Each rule has a fixture under tests/ and an expected report; the runner diffs them exactly. A fixed bug gets a new fixture.
-
-## Choices made
-
-Ambiguity is reported, never guessed. Output is ordered and reproducible. Strict by default, with flags to loosen.
-
-## History
-
-- main: work in progress.
+It sends one question per server and record type, with a short pause between watch rounds, so it stays well within the limits public resolvers apply.
